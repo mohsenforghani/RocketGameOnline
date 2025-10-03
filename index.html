@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+<meta charset="UTF-8">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/supabase.min.js"></script>
+<title>بازی دو نفره عمودی - کنترل دقیق</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    height: 100%;
+    width: 100%;
+    background: #222;
+    touch-action: none; /* جلوگیری از اسکرول هنگام لمس */
+  }
+  canvas {
+    display: block;
+    background: #000;
+  }
+</style>
+</head>
+<body>
+
+
+
+
+
+
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+
+
+
+
+// تنظیمات Supabase
+const SUPABASE_URL = "https://uimiqjlpykyxuhhytwms.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVpbWlxamxweWt5eHVoaHl0d21zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTk0ODYxMjcsImV4cCI6MjA3NTA2MjEyN30.tPRdx13AtXClU2_Aj1Zmafr2blrzPsdQmWVVWzV8Fzo";
+
+const supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// شناسه بازی برای شناسایی ردیف
+const GAME_ID = "my-game-id"; // می‌توانی یک uuid تولید کنی یا ثابت باشد
+// دریافت لحظه‌ای تغییرات
+const gameChannel = supabase.channel('game_channel')
+  .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, (payload) => {
+    const data = payload.new;
+    if(!data) return;
+    state.ball.x = data.ball_x;
+    state.ball.y = data.ball_y;
+    state.ball.vx = data.ball_vx;
+    state.ball.vy = data.ball_vy;
+    state.player1.x = data.player1_x;
+    state.player2.x = data.player2_x;
+    state.player1.score = data.score1;
+    state.player2.score = data.score2;
+  });
+
+gameChannel.subscribe();
+
+
+
+
+
+
+
+
+
+
+let canvasWidth = window.innerWidth;
+let canvasHeight = window.innerHeight;
+
+canvas.width = canvasWidth;
+canvas.height = canvasHeight;
+
+let state = {
+  ball: { x: canvasWidth/2, y: canvasHeight/2, vx: 0, vy: 0, radius: 20 },
+  player1: { x: canvasWidth/2 - 50, y: 50, width: 100, height: 20, score: 0 },
+  player2: { x: canvasWidth/2 - 50, y: canvasHeight - 70, width: 100, height: 20, score: 0 }
+};
+
+
+
+
+const FRICTION = 0.98;
+
+
+// لمس برای کنترل دقیق بازیکن‌ها
+let touchX1 = null; // بالای صفحه
+let touchX2 = null; // پایین صفحه
+
+canvas.addEventListener('touchstart', e => {
+  for (let t of e.touches) {
+    if (t.clientY < canvasHeight / 2) touchX1 = t.clientX;
+    else touchX2 = t.clientX;
+  }
+});
+
+canvas.addEventListener('touchmove', e => {
+  for (let t of e.touches) {
+    if (t.clientY < canvasHeight / 2) touchX1 = t.clientX;
+    else touchX2 = t.clientX;
+  }
+  e.preventDefault();
+}, {passive:false});
+
+canvas.addEventListener('touchend', e => {
+  touchX1 = null;
+  touchX2 = null;
+});
+
+// تغییر اندازه canvas
+window.addEventListener('resize', () => {
+  canvasWidth = window.innerWidth;
+  canvasHeight = window.innerHeight;
+  canvas.width = canvasWidth;
+  canvas.height = canvasHeight;
+  resetBall();
+});
+
+// حرکت بازیکن‌ها بر اساس لمس دقیق و محدود به نیمه صفحه
+function movePlayers() {
+  if (touchX1 !== null) {
+    let target = touchX1 - state.player1.width/2;
+    // محدودیت نیمه بالای صفحه
+    if (target < 0) target = 0;
+    if (target + state.player1.width > canvasWidth) target = canvasWidth - state.player1.width;
+    state.player1.x = target;
+  }
+
+  if (touchX2 !== null) {
+    let target = touchX2 - state.player2.width/2;
+    // محدودیت نیمه پایین صفحه
+    if (target < 0) target = 0;
+    if (target + state.player2.width > canvasWidth) target = canvasWidth - state.player2.width;
+    state.player2.x = target;
+  }
+}
+
+// حرکت توپ
+function moveBall() {
+  state.ball.x += state.ball.vx;
+  state.ball.y += state.ball.vy;
+
+  state.ball.vx *= FRICTION;
+  state.ball.vy *= FRICTION;
+
+  // برخورد با چپ و راست
+  if (state.ball.x - state.ball.radius <= 0 || state.ball.x + state.ball.radius >= canvasWidth) {
+    state.ball.vx *= -1;
+  }
+
+  checkCollision(state.player1);
+  checkCollision(state.player2);
+
+  // گل
+  if (state.ball.y - state.ball.radius <= 0) { state.player2.score++; resetBall(); }
+  if (state.ball.y + state.ball.radius >= canvasHeight) { state.player1.score++; resetBall(); }
+}
+
+// برخورد توپ با راکت
+function checkCollision(player) {
+  if (
+    state.ball.y + state.ball.radius > player.y &&
+    state.ball.y - state.ball.radius < player.y + player.height &&
+    state.ball.x + state.ball.radius > player.x &&
+    state.ball.x - state.ball.radius < player.x + player.width
+  ) {
+    // فقط وقتی ضربه زده شد، سرعت توپ فعال شود
+    state.ball.vy = (player === state.player1 ? 8 : -8);
+    state.ball.vx += (state.ball.x - (player.x + player.width/2)) * 0.2;
+  }
+}
+
+// بازنشانی توپ
+function resetBall() {
+  state.ball.x = canvasWidth/2;
+  state.ball.y = canvasHeight/2;
+  state.ball.vx = 0;
+  state.ball.vy = 0;
+
+  state.player1.x = canvasWidth/2 - state.player1.width/2;
+  state.player2.x = canvasWidth/2 - state.player2.width/2;
+}
+
+
+
+// رسم توپ و راکت‌ها
+function draw() {
+  ctx.clearRect(0,0,canvasWidth,canvasHeight);
+
+  // توپ
+  ctx.fillStyle = 'white';
+  ctx.beginPath();
+  ctx.arc(state.ball.x, state.ball.y, state.ball.radius, 0, Math.PI*2);
+  ctx.fill();
+
+  // راکت‌ها
+  ctx.fillStyle = 'red';
+  ctx.fillRect(state.player1.x, state.player1.y, state.player1.width, state.player1.height);
+
+  ctx.fillStyle = 'blue';
+  ctx.fillRect(state.player2.x, state.player2.y, state.player2.width, state.player2.height);
+
+  // امتیازها
+  ctx.fillStyle = 'white';
+  ctx.font = "35px Arial";
+  ctx.textAlign = "left";
+
+  // بازیکن بالا (قرمز) → سمت چپ، وسط نیمه بالای صفحه
+  ctx.fillText(state.player1.score, 20, canvasHeight/4);
+
+  // بازیکن پایین (آبی) → سمت چپ، وسط نیمه پایین صفحه
+  ctx.fillText(state.player2.score, 20, canvasHeight*3/4);
+}
+
+
+
+async function updateGameState() {
+  await supabase.from('game_state').upsert([{
+    id: GAME_ID,
+    ball_x: state.ball.x,
+    ball_y: state.ball.y,
+    ball_vx: state.ball.vx,
+    ball_vy: state.ball.vy,
+    player1_x: state.player1.x,
+    player2_x: state.player2.x,
+    score1: state.player1.score,
+    score2: state.player2.score,
+    updated_at: new Date()
+  }]);
+}
+
+
+
+
+
+// حلقه اصلی بازی
+function gameLoop() {
+  movePlayers();
+  moveBall();
+  draw();
+updateGameState(); // ارسال وضعیت به Supabase
+  requestAnimationFrame(gameLoop);
+}
+
+// شروع بازی
+window.onload = () => {
+  resetBall();
+  gameLoop();
+};
+</script>
+
+</body>
+</html>
